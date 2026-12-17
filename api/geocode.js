@@ -1,14 +1,27 @@
-const { geocodePlace } = require('../lib/flightService');
+const { geocodePlace } = require('./_flightService');
+
+function sendJson(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(payload));
+}
 
 module.exports = async function handler(req, res) {
   try {
-    const q = String(req.query.q || '').trim();
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const q = (reqUrl.searchParams.get('q') || '').trim();
     if (q.length < 2) {
-      return res.status(400).json({ error: 'Please enter at least 2 characters.' });
+      return sendJson(res, 400, {
+        error: 'Please enter at least 2 characters.',
+      });
     }
+
     const results = await geocodePlace(q);
-    return res.status(200).json({ results });
+    return sendJson(res, 200, { results });
   } catch (err) {
-    return res.status(502).json({ error: err.message || 'Geocoding failed' });
+    return sendJson(res, 502, {
+      error: (err && err.message) || 'Geocoding failed',
+    });
   }
 };

@@ -1,7 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { getOverheadFlights, geocodePlace } = require('./lib/flightService');
+const { getOverheadFlights, geocodePlace } = require('./api/_flightService');
 
 const PORT = Number(process.env.PORT) || 3456;
 const PUBLIC_DIR = path.join(__dirname, 'public');
