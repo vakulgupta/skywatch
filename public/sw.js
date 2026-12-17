@@ -1,9 +1,9 @@
-const CACHE_NAME = 'skywatch-shell-v4';
+const CACHE_NAME = 'skywatch-shell-v5';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/styles.css?v=4',
-  '/app.js?v=4',
+  '/client.js?v=5',
   '/manifest.webmanifest',
   '/icon.svg',
 ];
