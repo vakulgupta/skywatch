@@ -1,7 +1,11 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { getOverheadFlights, geocodePlace } = require('./api/_flightService');
+const {
+  getOverheadFlights,
+  geocodePlace,
+  trackFlight,
+} = require('./api/_flightService');
 
 const PORT = Number(process.env.PORT) || 3456;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -49,6 +53,17 @@ const server = http.createServer(async (req, res) => {
       }
       const results = await geocodePlace(q);
       return sendJson(res, 200, { results });
+    }
+
+    if (reqUrl.pathname === '/api/track') {
+      const q = (reqUrl.searchParams.get('q') || '').trim();
+      if (q.length < 3) {
+        return sendJson(res, 400, {
+          error: 'Enter a flight number (e.g. EK512, BA83, 6E2134) or tail registration.',
+        });
+      }
+      const data = await trackFlight(q);
+      return sendJson(res, 200, data);
     }
 
     let safePath = decodeURIComponent(reqUrl.pathname);

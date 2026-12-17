@@ -8,6 +8,7 @@ const aircraftCache = new Map();
 
 const AIRLINE_MAP = {
   AAL: 'American Airlines',
+  ABY: 'Air Arabia',
   ACA: 'Air Canada',
   AFR: 'Air France',
   AIC: 'Air India',
@@ -67,6 +68,69 @@ const AIRLINE_MAP = {
   VTI: 'Vistara',
   WJA: 'WestJet',
   WZZ: 'Wizz Air',
+};
+
+const IATA_TO_ICAO = {
+  '6E': 'IGO',
+  '5X': 'UPS',
+  AA: 'AAL',
+  AC: 'ACA',
+  AF: 'AFR',
+  AI: 'AIC',
+  AM: 'AMX',
+  AS: 'ASA',
+  AY: 'FIN',
+  B6: 'JBU',
+  BA: 'BAW',
+  BR: 'EVA',
+  CA: 'CCA',
+  CI: 'CAL',
+  CX: 'CPA',
+  CZ: 'CSN',
+  DL: 'DAL',
+  EI: 'EIN',
+  EK: 'UAE',
+  ET: 'ETH',
+  EY: 'ETD',
+  F9: 'FFT',
+  FR: 'RYR',
+  FX: 'FDX',
+  FZ: 'FDB',
+  G9: 'ABY',
+  GA: 'GIA',
+  GF: 'GFA',
+  IB: 'IBE',
+  IX: 'AXB',
+  JL: 'JAL',
+  KE: 'KAL',
+  KL: 'KLM',
+  KU: 'KAC',
+  LH: 'DLH',
+  LO: 'LOT',
+  LX: 'SWR',
+  MH: 'MAS',
+  MU: 'CES',
+  NH: 'ANA',
+  NK: 'NKS',
+  PR: 'PAL',
+  QF: 'QFA',
+  QP: 'AKJ',
+  QR: 'QTR',
+  SG: 'SEJ',
+  SK: 'SAS',
+  SQ: 'SIA',
+  SV: 'SVA',
+  TG: 'THA',
+  TK: 'THY',
+  TP: 'TAP',
+  U2: 'EZY',
+  UA: 'UAL',
+  UK: 'VTI',
+  VS: 'VIR',
+  W6: 'WZZ',
+  WN: 'SWA',
+  WS: 'WJA',
+  WY: 'OMA',
 };
 
 const AIRCRAFT_MAP = {
@@ -616,7 +680,252 @@ async function geocodePlace(query) {
   }));
 }
 
+async function fetchByCallsignOrReg(candidates, rawReg) {
+  const unique = [...new Set(candidates.filter(Boolean))];
+  for (const cs of unique) {
+    const urls = [
+      `https://api.adsb.lol/v2/callsign/${encodeURIComponent(cs)}`,
+      `https://api.airplanes.live/v2/callsign/${encodeURIComponent(cs)}`,
+    ];
+    for (const url of urls) {
+      try {
+        const data = await fetchJsonWithTimeout(url, {}, 5000);
+        if (data && Array.isArray(data.ac) && data.ac.length > 0) {
+          return { ac: data.ac[0], matchedBy: 'callsign', matchedQuery: cs };
+        }
+      } catch {}
+    }
+  }
+
+  if (rawReg) {
+    const regUrls = [
+      `https://api.adsb.lol/v2/reg/${encodeURIComponent(rawReg)}`,
+      `https://api.airplanes.live/v2/reg/${encodeURIComponent(rawReg)}`,
+    ];
+    for (const url of regUrls) {
+      try {
+        const data = await fetchJsonWithTimeout(url, {}, 5000);
+        if (data && Array.isArray(data.ac) && data.ac.length > 0) {
+          return { ac: data.ac[0], matchedBy: 'registration', matchedQuery: rawReg };
+        }
+      } catch {}
+    }
+  }
+
+  return null;
+}
+
+function buildCallsignCandidates(rawQuery) {
+  const cleaned = rawQuery.trim().toUpperCase();
+  const compact = cleaned.replace(/[\s-]+/g, '');
+  const candidates = [];
+
+  // Check IATA prefix like EK512, 6E2134, BA83
+  const iataMatch = compact.match(/^([A-Z0-9]{2})0*(\d+[A-Z]?)$/);
+  if (iataMatch && IATA_TO_ICAO[iataMatch[1]]) {
+    const icao = IATA_TO_ICAO[iataMatch[1]];
+    const num = iataMatch[2];
+    candidates.push(`${icao}${num}`);
+    if (/^\d{1,2}$/.test(num)) {
+      candidates.push(`${icao}${num.padStart(3, '0')}`);
+    }
+  }
+
+  // Also include raw compact callsign (e.g. UAE512, BAW83)
+  candidates.push(compact);
+
+  // If 3-letter ICAO with leading zeros like BAW083 -> BAW83
+  const icaoZeroMatch = compact.match(/^([A-Z]{3})0+(\d+[A-Z]?)$/);
+  if (icaoZeroMatch) {
+    candidates.push(`${icaoZeroMatch[1]}${icaoZeroMatch[2]}`);
+  }
+
+  return {
+    cleaned,
+    compact,
+    candidates: [...new Set(candidates)],
+    looksLikeReg: cleaned.includes('-') || /^[A-Z]{1,2}[A-Z0-9]{3,5}$/.test(compact),
+  };
+}
+
+async function trackFlight(rawQuery) {
+  const { cleaned, compact, candidates, looksLikeReg } =
+    buildCallsignCandidates(rawQuery);
+
+  const liveMatch = await fetchByCallsignOrReg(
+    candidates,
+    looksLikeReg ? cleaned : null
+  );
+
+  // Also resolve route across candidates (works even when plane isn't currently airborne!)
+  let route = null;
+  const routeCandidates = liveMatch?.ac?.flight
+    ? [liveMatch.ac.flight.trim().toUpperCase(), ...candidates]
+    : candidates;
+
+  for (const cs of [...new Set(routeCandidates)]) {
+    if (cs.length < 3) continue;
+    const found = await lookupRoute(cs);
+    if (found) {
+      route = found;
+      break;
+    }
+  }
+
+  if (liveMatch && liveMatch.ac) {
+    const ac = liveMatch.ac;
+    const callsign = (ac.flight || '').trim().toUpperCase() || compact;
+    const onGround = ac.alt_baro === 'ground' || ac.alt_baro === 0;
+    const altFt =
+      typeof ac.alt_baro === 'number'
+        ? Math.round(ac.alt_baro)
+        : typeof ac.alt_geom === 'number'
+        ? Math.round(ac.alt_geom)
+        : null;
+    const speedKt = typeof ac.gs === 'number' ? Math.round(ac.gs) : null;
+    const speedKmh = speedKt !== null ? Math.round(speedKt * 1.852) : null;
+    const track = typeof ac.track === 'number' ? Math.round(ac.track) : null;
+    const verticalRate =
+      typeof ac.baro_rate === 'number' ? Math.round(ac.baro_rate) : 0;
+
+    let verticalStatus = 'cruising';
+    if (onGround) verticalStatus = 'ground';
+    else if (verticalRate > 250) verticalStatus = 'climbing';
+    else if (verticalRate < -250) verticalStatus = 'descending';
+
+    const aircraftInfo = ac.hex ? await lookupAircraft(ac.hex) : null;
+
+    const plane = {
+      live: true,
+      status: onGround ? 'on_ground' : 'airborne',
+      hex: ac.hex || '',
+      callsign,
+      iataFlight: route?.iataFlight || (compact !== callsign ? compact : null),
+      registration: ac.r || aircraftInfo?.registration || null,
+      airline:
+        route?.airlineName ||
+        guessAirline(callsign, ac.ownOp) ||
+        aircraftInfo?.owner ||
+        null,
+      aircraftCode: ac.t || aircraftInfo?.aircraftCode || null,
+      aircraftModel:
+        formatAircraftModel(ac.t, ac.desc, ac.category) ||
+        aircraftInfo?.aircraftModel ||
+        'Unknown Aircraft',
+      photoUrl: aircraftInfo?.photoUrl || null,
+      lat: typeof ac.lat === 'number' ? ac.lat : null,
+      lon: typeof ac.lon === 'number' ? ac.lon : null,
+      altitudeFt: altFt,
+      altitudeM: altFt !== null ? Math.round(altFt * FT_TO_M) : null,
+      onGround,
+      speedKt,
+      speedKmh,
+      track,
+      verticalRate,
+      verticalStatus,
+      squawk: ac.squawk || null,
+      route: route
+        ? {
+            ...route,
+            progress:
+              typeof ac.lat === 'number' && typeof ac.lon === 'number'
+                ? computeRouteProgress(
+                    { lat: ac.lat, lon: ac.lon, onGround, speedKmh },
+                    route
+                  )
+                : null,
+          }
+        : null,
+      fr24FlightUrl: `https://www.flightradar24.com/data/flights/${encodeURIComponent(
+        (route?.iataFlight || compact).toLowerCase()
+      )}`,
+      fr24AircraftUrl:
+        ac.r || aircraftInfo?.registration
+          ? `https://www.flightradar24.com/data/aircraft/${encodeURIComponent(
+              (ac.r || aircraftInfo.registration).toLowerCase()
+            )}`
+          : null,
+    };
+
+    return { found: true, timestamp: new Date().toISOString(), flight: plane };
+  }
+
+  // Not currently airborne — still return route/schedule metadata if known
+  if (route) {
+    let totalKm = null;
+    if (
+      Number.isFinite(route.origin?.lat) &&
+      Number.isFinite(route.origin?.lon) &&
+      Number.isFinite(route.destination?.lat) &&
+      Number.isFinite(route.destination?.lon)
+    ) {
+      totalKm = Math.round(
+        haversineKm(
+          route.origin.lat,
+          route.origin.lon,
+          route.destination.lat,
+          route.destination.lon
+        )
+      );
+    }
+
+    return {
+      found: true,
+      timestamp: new Date().toISOString(),
+      flight: {
+        live: false,
+        status: 'not_airborne',
+        callsign: candidates[0] || compact,
+        iataFlight: route.iataFlight || compact,
+        registration: null,
+        airline: route.airlineName || guessAirline(candidates[0], null),
+        aircraftCode: null,
+        aircraftModel: 'Assigned closer to departure',
+        photoUrl: null,
+        lat: null,
+        lon: null,
+        altitudeFt: null,
+        altitudeM: null,
+        onGround: true,
+        speedKt: null,
+        speedKmh: null,
+        track: null,
+        verticalStatus: 'scheduled',
+        route: {
+          ...route,
+          progress: totalKm
+            ? {
+                pct: 0,
+                totalKm,
+                totalMi: Math.round(totalKm * KM_TO_MI),
+                remainingKm: totalKm,
+                remainingMi: Math.round(totalKm * KM_TO_MI),
+                etaMinutes: null,
+              }
+            : null,
+        },
+        fr24FlightUrl: `https://www.flightradar24.com/data/flights/${encodeURIComponent(
+          (route.iataFlight || compact).toLowerCase()
+        )}`,
+        fr24AircraftUrl: null,
+      },
+    };
+  }
+
+  return {
+    found: false,
+    timestamp: new Date().toISOString(),
+    query: cleaned,
+    fr24FlightUrl: `https://www.flightradar24.com/data/flights/${encodeURIComponent(
+      compact.toLowerCase()
+    )}`,
+    message:
+      'Flight is not currently airborne and no route record was found in the open database.',
+  };
+}
+
 module.exports = {
   getOverheadFlights,
   geocodePlace,
+  trackFlight,
 };

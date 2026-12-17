@@ -1,7 +1,9 @@
 const STORAGE_HOME_KEY = 'skywatch_home_v1';
 const STORAGE_PREFS_KEY = 'skywatch_prefs_v1';
+const STORAGE_TRIPS_KEY = 'skywatch_trips_v1';
 
 const state = {
+  activePage: 'overhead', // 'overhead' | 'track'
   location: null, // { lat, lon, label, mode: 'home' | 'gps' }
   savedHome: null, // { lat, lon, label }
   radiusKm: 30,
@@ -19,6 +21,11 @@ const state = {
   mapPlaneLayer: null,
   mapRouteLine: null,
   lastMapBoundsKey: null,
+  // Track My Flight state
+  trackedFlight: null,
+  trackMap: null,
+  trackMapLayer: null,
+  savedTrips: [],
 };
 
 // DOM elements
@@ -83,6 +90,49 @@ const els = {
   lonInput: document.getElementById('lonInput'),
   saveHomeBtn: document.getElementById('saveHomeBtn'),
   modalError: document.getElementById('modalError'),
+  // Navigation & Track My Flight
+  navOverheadBtn: document.getElementById('navOverheadBtn'),
+  navTrackBtn: document.getElementById('navTrackBtn'),
+  overheadPage: document.getElementById('overheadPage'),
+  trackPage: document.getElementById('trackPage'),
+  trackForm: document.getElementById('trackForm'),
+  trackInput: document.getElementById('trackInput'),
+  trackSubmitBtn: document.getElementById('trackSubmitBtn'),
+  trackStatus: document.getElementById('trackStatus'),
+  trackResultSection: document.getElementById('trackResultSection'),
+  trackLiveBadge: document.getElementById('trackLiveBadge'),
+  trackMapHint: document.getElementById('trackMapHint'),
+  trackStatusEyebrow: document.getElementById('trackStatusEyebrow'),
+  trackCallsign: document.getElementById('trackCallsign'),
+  trackIcaoChip: document.getElementById('trackIcaoChip'),
+  trackRegChip: document.getElementById('trackRegChip'),
+  trackAirline: document.getElementById('trackAirline'),
+  trackPhoto: document.getElementById('trackPhoto'),
+  trackOriginCode: document.getElementById('trackOriginCode'),
+  trackOriginCity: document.getElementById('trackOriginCity'),
+  trackDestCode: document.getElementById('trackDestCode'),
+  trackDestCity: document.getElementById('trackDestCity'),
+  trackRouteProgress: document.getElementById('trackRouteProgress'),
+  trackProgressFill: document.getElementById('trackProgressFill'),
+  trackProgressPlane: document.getElementById('trackProgressPlane'),
+  trackProgressPct: document.getElementById('trackProgressPct'),
+  trackProgressRem: document.getElementById('trackProgressRem'),
+  trackModel: document.getElementById('trackModel'),
+  trackRegSub: document.getElementById('trackRegSub'),
+  trackAlt: document.getElementById('trackAlt'),
+  trackVRate: document.getElementById('trackVRate'),
+  trackSpeed: document.getElementById('trackSpeed'),
+  trackSpeedAlt: document.getElementById('trackSpeedAlt'),
+  trackHeading: document.getElementById('trackHeading'),
+  trackSquawk: document.getElementById('trackSquawk'),
+  trackTailHistoryLink: document.getElementById('trackTailHistoryLink'),
+  trackFr24FlightLink: document.getElementById('trackFr24FlightLink'),
+  quickSaveTripBtn: document.getElementById('quickSaveTripBtn'),
+  saveTripForm: document.getElementById('saveTripForm'),
+  tripFlightInput: document.getElementById('tripFlightInput'),
+  tripPnrInput: document.getElementById('tripPnrInput'),
+  tripNoteInput: document.getElementById('tripNoteInput'),
+  savedTripsList: document.getElementById('savedTripsList'),
 };
 
 function loadSavedState() {
@@ -101,6 +151,17 @@ function loadSavedState() {
       state.savedHome = home;
       state.location = { ...home, mode: 'home' };
     }
+  } catch {}
+
+  try {
+    const trips = JSON.parse(localStorage.getItem(STORAGE_TRIPS_KEY) || '[]');
+    if (Array.isArray(trips)) state.savedTrips = trips;
+  } catch {}
+}
+
+function saveTrips() {
+  try {
+    localStorage.setItem(STORAGE_TRIPS_KEY, JSON.stringify(state.savedTrips));
   } catch {}
 }
 
@@ -721,7 +782,389 @@ function updateMapView(forceFit = false) {
   }
 }
 
+/* ==================== TRACK MY FLIGHT PAGE ==================== */
+function setActivePage(page) {
+  state.activePage = page === 'track' ? 'track' : 'overhead';
+  const isTrack = state.activePage === 'track';
+  els.navOverheadBtn.classList.toggle('active', !isTrack);
+  els.navOverheadBtn.setAttribute('aria-selected', String(!isTrack));
+  els.navTrackBtn.classList.toggle('active', isTrack);
+  els.navTrackBtn.setAttribute('aria-selected', String(isTrack));
+  els.overheadPage.classList.toggle('hidden', isTrack);
+  els.trackPage.classList.toggle('hidden', !isTrack);
+
+  if (isTrack && state.trackMap) {
+    setTimeout(() => state.trackMap.invalidateSize(), 60);
+  } else if (!isTrack && state.viewMode === 'map' && state.map) {
+    setTimeout(() => state.map.invalidateSize(), 60);
+  }
+}
+
+function ensureTrackMap() {
+  if (state.trackMap || typeof L === 'undefined') return;
+  state.trackMap = L.map('trackMap', {
+    center: [25, 45],
+    zoom: 3,
+    zoomControl: true,
+    attributionControl: true,
+  });
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '&copy; OpenStreetMap contributors',
+  }).addTo(state.trackMap);
+  state.trackMapLayer = L.layerGroup().addTo(state.trackMap);
+}
+
+function renderTrackMap(flight) {
+  ensureTrackMap();
+  if (!state.trackMap || !state.trackMapLayer) return;
+
+  state.trackMapLayer.clearLayers();
+  const points = [];
+  const origin = flight.route?.origin;
+  const dest = flight.route?.destination;
+  const hasOrigin = origin && Number.isFinite(origin.lat) && Number.isFinite(origin.lon);
+  const hasDest = dest && Number.isFinite(dest.lat) && Number.isFinite(dest.lon);
+  const hasLivePos = Number.isFinite(flight.lat) && Number.isFinite(flight.lon);
+
+  if (hasOrigin) {
+    points.push([origin.lat, origin.lon]);
+    L.circleMarker([origin.lat, origin.lon], {
+      radius: 5,
+      color: '#031120',
+      weight: 2,
+      fillColor: '#38bdf8',
+      fillOpacity: 1,
+    })
+      .bindTooltip(`${origin.iata} (${origin.city || 'Origin'})`, {
+        className: 'map-plane-tooltip',
+      })
+      .addTo(state.trackMapLayer);
+  }
+
+  if (hasDest) {
+    points.push([dest.lat, dest.lon]);
+    L.circleMarker([dest.lat, dest.lon], {
+      radius: 5,
+      color: '#031120',
+      weight: 2,
+      fillColor: '#34d399',
+      fillOpacity: 1,
+    })
+      .bindTooltip(`${dest.iata} (${dest.city || 'Destination'})`, {
+        className: 'map-plane-tooltip',
+      })
+      .addTo(state.trackMapLayer);
+  }
+
+  if (hasOrigin && hasLivePos) {
+    L.polyline(
+      [
+        [origin.lat, origin.lon],
+        [flight.lat, flight.lon],
+      ],
+      { color: '#38bdf8', weight: 2.2, opacity: 0.85 }
+    ).addTo(state.trackMapLayer);
+  }
+
+  if (hasLivePos && hasDest) {
+    L.polyline(
+      [
+        [flight.lat, flight.lon],
+        [dest.lat, dest.lon],
+      ],
+      { color: '#34d399', weight: 1.8, opacity: 0.75, dashArray: '5 6' }
+    ).addTo(state.trackMapLayer);
+  } else if (hasOrigin && hasDest && !hasLivePos) {
+    L.polyline(
+      [
+        [origin.lat, origin.lon],
+        [dest.lat, dest.lon],
+      ],
+      { color: '#38bdf8', weight: 2, opacity: 0.65, dashArray: '5 6' }
+    ).addTo(state.trackMapLayer);
+  }
+
+  if (hasLivePos) {
+    points.push([flight.lat, flight.lon]);
+    L.marker([flight.lat, flight.lon], {
+      icon: createPlaneMapIcon(flight, true),
+    })
+      .bindTooltip(flight.iataFlight || flight.callsign, {
+        className: 'map-plane-tooltip',
+        direction: 'top',
+        offset: [0, -10],
+      })
+      .addTo(state.trackMapLayer);
+    els.trackMapHint.textContent = 'Solid line = flown · Dashed line = remaining route.';
+  } else if (hasOrigin && hasDest) {
+    els.trackMapHint.textContent = 'Planned route shown — live aircraft marker appears once airborne.';
+  } else {
+    els.trackMapHint.textContent = 'Live GPS position will appear once the flight is airborne.';
+  }
+
+  setTimeout(() => {
+    if (!state.trackMap) return;
+    state.trackMap.invalidateSize();
+    if (points.length >= 2) {
+      state.trackMap.fitBounds(L.latLngBounds(points), { padding: [26, 26] });
+    } else if (points.length === 1) {
+      state.trackMap.setView(points[0], 7);
+    }
+  }, 80);
+}
+
+function renderTrackedFlight(flight) {
+  state.trackedFlight = flight;
+  els.trackResultSection.classList.remove('hidden');
+
+  if (flight.status === 'airborne') {
+    els.trackLiveBadge.textContent = '● LIVE AIRBORNE';
+    els.trackStatusEyebrow.textContent = 'LIVE IN FLIGHT';
+  } else if (flight.status === 'on_ground') {
+    els.trackLiveBadge.textContent = '● ON GROUND';
+    els.trackStatusEyebrow.textContent = 'ON GROUND / TAXIING';
+  } else {
+    els.trackLiveBadge.textContent = 'SCHEDULED / NOT AIRBORNE';
+    els.trackStatusEyebrow.textContent = 'ROUTE INFO (NOT CURRENTLY AIRBORNE)';
+  }
+
+  els.trackCallsign.textContent = flight.iataFlight || flight.callsign;
+  if (flight.iataFlight && flight.callsign && flight.iataFlight !== flight.callsign) {
+    els.trackIcaoChip.textContent = flight.callsign;
+    els.trackIcaoChip.classList.remove('hidden');
+  } else {
+    els.trackIcaoChip.classList.add('hidden');
+  }
+
+  if (flight.registration) {
+    els.trackRegChip.textContent = flight.registration;
+    els.trackRegChip.classList.remove('hidden');
+  } else {
+    els.trackRegChip.classList.add('hidden');
+  }
+
+  els.trackAirline.textContent = flight.airline || 'Airline not listed';
+
+  if (flight.photoUrl) {
+    els.trackPhoto.src = flight.photoUrl;
+    els.trackPhoto.classList.remove('hidden');
+  } else {
+    els.trackPhoto.classList.add('hidden');
+  }
+
+  if (flight.route) {
+    els.trackOriginCode.textContent = flight.route.origin.iata || '---';
+    els.trackOriginCity.textContent =
+      flight.route.origin.city || flight.route.origin.name || 'Origin';
+    els.trackDestCode.textContent = flight.route.destination.iata || '---';
+    els.trackDestCity.textContent =
+      flight.route.destination.city || flight.route.destination.name || 'Destination';
+
+    const prog = flight.route.progress;
+    if (prog && Number.isFinite(prog.pct)) {
+      els.trackRouteProgress.classList.remove('hidden');
+      els.trackProgressFill.style.width = `${prog.pct}%`;
+      els.trackProgressPlane.style.left = `${prog.pct}%`;
+      els.trackProgressPct.textContent = flight.live
+        ? `${prog.pct}% complete`
+        : 'Total distance';
+      const distText =
+        state.unit === 'mi'
+          ? `${prog.remainingMi.toLocaleString()} mi`
+          : `${prog.remainingKm.toLocaleString()} km`;
+      const eta = formatEta(prog.etaMinutes);
+      els.trackProgressRem.textContent = flight.live
+        ? eta
+          ? `${distText} to ${flight.route.destination.iata} · ${eta}`
+          : `${distText} to ${flight.route.destination.iata}`
+        : `${distText} (${flight.route.origin.iata} → ${flight.route.destination.iata})`;
+    } else {
+      els.trackRouteProgress.classList.add('hidden');
+    }
+  } else {
+    els.trackOriginCode.textContent = '---';
+    els.trackOriginCity.textContent = 'Route not published';
+    els.trackDestCode.textContent = '---';
+    els.trackDestCity.textContent = 'Check FR24 below';
+    els.trackRouteProgress.classList.add('hidden');
+  }
+
+  els.trackModel.textContent = flight.aircraftModel || 'Unknown Aircraft';
+  els.trackRegSub.textContent = flight.registration
+    ? `Tail: ${flight.registration}`
+    : flight.aircraftCode || 'Registration pending';
+
+  if (flight.live && !flight.onGround && flight.altitudeFt !== null) {
+    els.trackAlt.textContent = `${flight.altitudeFt.toLocaleString()} ft`;
+    const trend =
+      flight.verticalStatus === 'climbing'
+        ? '↗ Climbing'
+        : flight.verticalStatus === 'descending'
+        ? '↘ Descending'
+        : '→ Cruising';
+    els.trackVRate.textContent = `${trend} (${flight.altitudeM.toLocaleString()} m)`;
+  } else if (flight.live && flight.onGround) {
+    els.trackAlt.textContent = 'On Ground';
+    els.trackVRate.textContent = 'Taxiing / Parked';
+  } else {
+    els.trackAlt.textContent = '—';
+    els.trackVRate.textContent = 'Not airborne';
+  }
+
+  if (flight.speedKt !== null) {
+    const mph = Math.round(flight.speedKt * 1.15078);
+    els.trackSpeed.textContent =
+      state.unit === 'mi' ? `${mph} mph` : `${flight.speedKmh} km/h`;
+    els.trackSpeedAlt.textContent = `${flight.speedKt} kt`;
+  } else {
+    els.trackSpeed.textContent = '—';
+    els.trackSpeedAlt.textContent = '—';
+  }
+
+  els.trackHeading.textContent = flight.track !== null ? `${flight.track}°` : '—';
+  els.trackSquawk.textContent = flight.squawk ? `Squawk ${flight.squawk}` : '';
+
+  if (flight.fr24AircraftUrl) {
+    els.trackTailHistoryLink.href = flight.fr24AircraftUrl;
+    els.trackTailHistoryLink.classList.remove('hidden');
+  } else {
+    els.trackTailHistoryLink.classList.add('hidden');
+  }
+  els.trackFr24FlightLink.href = flight.fr24FlightUrl || '#';
+
+  renderTrackMap(flight);
+}
+
+async function runFlightTrack(query) {
+  const q = String(query || '').trim();
+  if (q.length < 3) return;
+  els.trackInput.value = q.toUpperCase();
+  els.trackSubmitBtn.disabled = true;
+  els.trackSubmitBtn.textContent = 'Tracking...';
+  els.trackStatus.textContent = `Looking up ${q.toUpperCase()}...`;
+  els.trackStatus.classList.remove('hidden');
+
+  try {
+    const res = await fetch(`/api/track?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Flight lookup failed');
+
+    if (data.found && data.flight) {
+      els.trackStatus.classList.add('hidden');
+      renderTrackedFlight(data.flight);
+    } else {
+      els.trackResultSection.classList.add('hidden');
+      els.trackStatus.innerHTML = `${
+        data.message || 'Flight not currently airborne.'
+      } <a href="${
+        data.fr24FlightUrl
+      }" target="_blank" rel="noopener noreferrer" style="color:#fcd34d;font-weight:700;">Check schedule on FR24 ↗</a>`;
+    }
+  } catch (err) {
+    els.trackStatus.textContent = `Error: ${err.message}`;
+  } finally {
+    els.trackSubmitBtn.disabled = false;
+    els.trackSubmitBtn.textContent = 'Track ✈';
+  }
+}
+
+function renderSavedTrips() {
+  if (!state.savedTrips.length) {
+    els.savedTripsList.innerHTML =
+      '<div class="list-placeholder">No saved trips yet. Save a flight number & PNR above for 1-tap tracking.</div>';
+    return;
+  }
+
+  els.savedTripsList.innerHTML = '';
+  for (const trip of state.savedTrips) {
+    const row = document.createElement('div');
+    row.className = 'trip-row';
+    const pnrHtml = trip.pnr
+      ? `<span class="pnr-chip" title="Tap to copy PNR">PNR: ${trip.pnr}</span>`
+      : '';
+    const noteHtml = trip.note
+      ? `<div class="plane-row-sub">${trip.note}</div>`
+      : '';
+
+    row.innerHTML = `
+      <div>
+        <div class="trip-meta">
+          <strong>${trip.flight}</strong>
+          ${pnrHtml}
+        </div>
+        ${noteHtml}
+      </div>
+      <div class="trip-actions">
+        <button type="button" class="trip-track-btn">Track ✈</button>
+        <button type="button" class="trip-del-btn" aria-label="Remove trip">✕</button>
+      </div>
+    `;
+
+    const pnrEl = row.querySelector('.pnr-chip');
+    if (pnrEl) {
+      pnrEl.addEventListener('click', () => {
+        navigator.clipboard?.writeText(trip.pnr).catch(() => {});
+        pnrEl.textContent = `Copied: ${trip.pnr}`;
+        setTimeout(() => {
+          pnrEl.textContent = `PNR: ${trip.pnr}`;
+        }, 1400);
+      });
+    }
+
+    row.querySelector('.trip-track-btn').addEventListener('click', () => {
+      runFlightTrack(trip.flight);
+    });
+
+    row.querySelector('.trip-del-btn').addEventListener('click', () => {
+      state.savedTrips = state.savedTrips.filter((t) => t.id !== trip.id);
+      saveTrips();
+      renderSavedTrips();
+    });
+
+    els.savedTripsList.appendChild(row);
+  }
+}
+
 /* ==================== EVENT LISTENERS ==================== */
+els.navOverheadBtn.addEventListener('click', () => setActivePage('overhead'));
+els.navTrackBtn.addEventListener('click', () => setActivePage('track'));
+
+els.trackForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  runFlightTrack(els.trackInput.value);
+});
+
+els.quickSaveTripBtn.addEventListener('click', () => {
+  if (!state.trackedFlight) return;
+  const flightCode =
+    state.trackedFlight.iataFlight || state.trackedFlight.callsign;
+  els.tripFlightInput.value = flightCode;
+  if (state.trackedFlight.route) {
+    els.tripNoteInput.value = `${state.trackedFlight.route.origin.iata} → ${state.trackedFlight.route.destination.iata}`;
+  }
+  els.tripPnrInput.focus();
+});
+
+els.saveTripForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const flight = els.tripFlightInput.value.trim().toUpperCase();
+  if (flight.length < 3) return;
+  const pnr = els.tripPnrInput.value.trim().toUpperCase();
+  const note = els.tripNoteInput.value.trim();
+
+  state.savedTrips.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    flight,
+    pnr,
+    note,
+  });
+  saveTrips();
+  renderSavedTrips();
+  els.tripFlightInput.value = '';
+  els.tripPnrInput.value = '';
+  els.tripNoteInput.value = '';
+});
 els.radarViewBtn.addEventListener('click', () => setViewMode('radar'));
 els.mapViewBtn.addEventListener('click', () => setViewMode('map'));
 els.radarCanvas.addEventListener('click', (e) => {
@@ -777,6 +1220,7 @@ els.unitToggle.addEventListener('click', () => {
   updateRadiusPillsUI();
   renderSelectedPlane();
   renderPlaneList();
+  if (state.trackedFlight) renderTrackedFlight(state.trackedFlight);
 });
 
 els.locationBtn.addEventListener('click', openLocationModal);
@@ -878,6 +1322,7 @@ loadSavedState();
 updateRadiusPillsUI();
 updateLocationUI();
 setViewMode(state.viewMode);
+renderSavedTrips();
 requestAnimationFrame(drawRadar);
 
 if (state.location) {

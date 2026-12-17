@@ -12,7 +12,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -34,7 +34,16 @@
       </div>
     </header>
 
-    <main class="content">
+    <nav class="main-nav" role="tablist" aria-label="SkyWatch pages">
+      <button id="navOverheadBtn" class="nav-tab active" role="tab" aria-selected="true">
+        📡 Overhead Radar
+      </button>
+      <button id="navTrackBtn" class="nav-tab" role="tab" aria-selected="false">
+        🎫 Track My Flight
+      </button>
+    </nav>
+
+    <main class="content" id="overheadPage">
       <!-- Primary Action Bar -->
       <section class="control-card">
         <div class="scan-row">
@@ -179,6 +188,138 @@
         </div>
       </section>
     </main>
+
+    <!-- Track My Flight Page -->
+    <main class="content hidden" id="trackPage">
+      <section class="control-card">
+        <form id="trackForm" class="track-search-row">
+          <input
+            id="trackInput"
+            type="text"
+            placeholder="Flight # or Tail Reg (e.g. EK512, BA83, 6E2134)"
+            autocomplete="off"
+          />
+          <button type="submit" id="trackSubmitBtn" class="track-submit-btn">
+            Track ✈
+          </button>
+        </form>
+        <p class="track-hint">
+          Enter any airline flight number (IATA or ICAO) or aircraft registration. PNR codes can be saved privately in <strong>My Saved Trips</strong> below.
+        </p>
+        <p id="trackStatus" class="status-strip-text hidden"></p>
+      </section>
+
+      <!-- Tracked Flight Result -->
+      <section class="dashboard-grid hidden" id="trackResultSection">
+        <div class="card track-map-card">
+          <div class="card-header">
+            <h2>Flight Position & Route</h2>
+            <span id="trackLiveBadge" class="badge">—</span>
+          </div>
+          <div class="map-wrap" id="trackMapWrap">
+            <div id="trackMap"></div>
+          </div>
+          <p class="radar-hint" id="trackMapHint">Live aircraft position & route arc.</p>
+        </div>
+
+        <div class="card hero-card">
+          <div class="flight-top">
+            <div>
+              <div class="eyebrow" id="trackStatusEyebrow">TRACKED FLIGHT</div>
+              <div class="callsign-row">
+                <h2 id="trackCallsign">—</h2>
+                <span class="iata-chip hidden" id="trackIcaoChip"></span>
+                <span class="aircraft-chip hidden" id="trackRegChip"></span>
+              </div>
+              <div class="airline-name" id="trackAirline">—</div>
+            </div>
+            <div class="flight-top-right">
+              <img id="trackPhoto" class="flight-photo hidden" alt="Aircraft photo" />
+            </div>
+          </div>
+
+          <div class="route-box">
+            <div class="route-endpoints">
+              <div class="airport">
+                <div class="airport-code" id="trackOriginCode">---</div>
+                <div class="airport-city" id="trackOriginCity">Origin</div>
+              </div>
+              <div class="route-line">
+                <span class="line"></span>
+                <span class="plane-glyph">✈</span>
+                <span class="line"></span>
+              </div>
+              <div class="airport right">
+                <div class="airport-code" id="trackDestCode">---</div>
+                <div class="airport-city" id="trackDestCity">Destination</div>
+              </div>
+            </div>
+            <div class="route-progress hidden" id="trackRouteProgress">
+              <div class="progress-track">
+                <div class="progress-fill" id="trackProgressFill"></div>
+                <span class="progress-plane" id="trackProgressPlane">✈</span>
+              </div>
+              <div class="progress-meta">
+                <span id="trackProgressPct">—</span>
+                <span id="trackProgressRem">—</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="metric">
+              <span class="metric-label">Aircraft</span>
+              <strong id="trackModel">—</strong>
+              <span class="metric-sub" id="trackRegSub">—</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Altitude</span>
+              <strong id="trackAlt">—</strong>
+              <span class="metric-sub" id="trackVRate">—</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Ground Speed</span>
+              <strong id="trackSpeed">—</strong>
+              <span class="metric-sub" id="trackSpeedAlt">—</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Heading</span>
+              <strong id="trackHeading">—</strong>
+              <span class="metric-sub" id="trackSquawk">—</span>
+            </div>
+          </div>
+
+          <div class="track-actions">
+            <a id="trackTailHistoryLink" class="tail-history-btn hidden" href="#" target="_blank" rel="noopener noreferrer">
+              📜 Previous & Next Flights (Tail History) ↗
+            </a>
+            <a id="trackFr24FlightLink" class="fr24-btn" href="#" target="_blank" rel="noopener noreferrer">
+              Schedule on FR24 ↗
+            </a>
+            <button id="quickSaveTripBtn" class="pill-btn" type="button">
+              ★ Save Trip
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- My Saved Trips (with optional PNR notes) -->
+      <section class="card">
+        <div class="card-header">
+          <h2>My Saved Trips</h2>
+          <span class="muted">Stored privately on this device</span>
+        </div>
+        <form id="saveTripForm" class="save-trip-form">
+          <input id="tripFlightInput" type="text" placeholder="Flight # (e.g. EK512)" required />
+          <input id="tripPnrInput" type="text" placeholder="PNR note (optional)" />
+          <input id="tripNoteInput" type="text" placeholder="Label (e.g. Return home)" />
+          <button type="submit" class="search-btn">Save</button>
+        </form>
+        <div id="savedTripsList" class="plane-list" style="margin-top: 12px;">
+          <div class="list-placeholder">No saved trips yet. Save a flight number & PNR above for 1-tap tracking.</div>
+        </div>
+      </section>
+    </main>
   </div>
 
   <!-- Location Setup Modal -->
@@ -226,6 +367,6 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
