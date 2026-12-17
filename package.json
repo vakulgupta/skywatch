@@ -2,8 +2,9 @@
   "name": "skywatch",
   "version": "1.0.0",
   "description": "One-tap overhead flight tracker PWA with live mini-radar, dark map, and flight number tracking.",
+  "main": "server.js",
   "scripts": {
-    "start": "node scripts/dev-server.js"
+    "start": "node server.js"
   },
   "engines": {
     "node": ">=18.0.0"

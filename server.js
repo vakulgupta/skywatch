@@ -5,10 +5,10 @@ const {
   getOverheadFlights,
   geocodePlace,
   trackFlight,
-} = require('../api/_flightService');
+} = require('./api/_flightService');
 
 const PORT = Number(process.env.PORT) || 3456;
-const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -30,17 +30,24 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-const server = http.createServer(async (req, res) => {
+async function handler(req, res) {
   try {
-    const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const reqUrl = new URL(
+      req.url || '/',
+      `http://${req.headers?.host || 'localhost'}`
+    );
 
     if (reqUrl.pathname === '/api/overhead') {
-      const lat = Number(reqUrl.searchParams.get('lat'));
-      const lon = Number(reqUrl.searchParams.get('lon'));
+      const latRaw = reqUrl.searchParams.get('lat');
+      const lonRaw = reqUrl.searchParams.get('lon');
+      const lat = latRaw !== null && latRaw !== '' ? Number(latRaw) : NaN;
+      const lon = lonRaw !== null && lonRaw !== '' ? Number(lonRaw) : NaN;
       const radiusKm = Number(reqUrl.searchParams.get('radiusKm') || 30);
 
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-        return sendJson(res, 400, { error: 'Valid lat and lon parameters are required.' });
+        return sendJson(res, 400, {
+          error: 'Valid lat and lon parameters are required.',
+        });
       }
       const data = await getOverheadFlights({ lat, lon, radiusKm });
       return sendJson(res, 200, data);
@@ -49,7 +56,9 @@ const server = http.createServer(async (req, res) => {
     if (reqUrl.pathname === '/api/geocode') {
       const q = (reqUrl.searchParams.get('q') || '').trim();
       if (q.length < 2) {
-        return sendJson(res, 400, { error: 'Please enter at least 2 characters.' });
+        return sendJson(res, 400, {
+          error: 'Please enter at least 2 characters.',
+        });
       }
       const results = await geocodePlace(q);
       return sendJson(res, 200, { results });
@@ -59,7 +68,8 @@ const server = http.createServer(async (req, res) => {
       const q = (reqUrl.searchParams.get('q') || '').trim();
       if (q.length < 3) {
         return sendJson(res, 400, {
-          error: 'Enter a flight number (e.g. EK512, BA83, 6E2134) or tail registration.',
+          error:
+            'Enter a flight number (e.g. EK512, BA83, 6E2134) or tail registration.',
         });
       }
       const data = await trackFlight(q);
@@ -75,15 +85,8 @@ const server = http.createServer(async (req, res) => {
       return res.end('Forbidden');
     }
 
-    fs.readFile(filePath, (err, content) => {
-      if (err) {
-        if (err.code === 'ENOENT') {
-          res.writeHead(404);
-          return res.end('Not found');
-        }
-        res.writeHead(500);
-        return res.end('Server error');
-      }
+    try {
+      const content = await fs.promises.readFile(filePath);
       const ext = path.extname(filePath).toLowerCase();
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
@@ -92,16 +95,27 @@ const server = http.createServer(async (req, res) => {
             ? 'no-cache'
             : 'public, max-age=3600',
       });
-      res.end(content);
-    });
+      return res.end(content);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      throw err;
+    }
   } catch (err) {
     console.error('[SkyWatch error]', err);
-    sendJson(res, 502, {
-      error: err.message || 'Failed to fetch flight data',
+    return sendJson(res, 502, {
+      error: (err && err.message) || 'Failed to handle request',
     });
   }
-});
+}
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`SkyWatch is running at http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  const server = http.createServer(handler);
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`SkyWatch is running at http://localhost:${PORT}`);
+  });
+}
+
+module.exports = handler;
