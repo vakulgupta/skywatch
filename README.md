@@ -5,7 +5,7 @@ A lightweight, zero-dependency Progressive Web App that tells you **which plane 
 ## Run Locally
 ```bash
 cd skywatch
-node server.js
+node scripts/dev-server.js
 ```
 Open **http://localhost:3456** in Chrome, Safari, or Edge.
 
