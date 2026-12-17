@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060b16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SkyWatch" />
+  <title>SkyWatch — What's Overhead?</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.svg" alt="SkyWatch" class="brand-icon" />
+        <div>
+          <h1>SkyWatch</h1>
+          <span class="subtitle">Overhead Flight Radar</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="unitToggle" class="pill-btn" title="Switch km / miles">km</button>
+        <button id="locationBtn" class="pill-btn location-pill" title="Set Home or GPS">
+          <span class="dot" id="locDot"></span>
+          <span id="locationLabel">Set Location</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- Primary Action Bar -->
+      <section class="control-card">
+        <div class="scan-row">
+          <button id="scanBtn" class="scan-btn">
+            <span class="scan-icon">✈</span>
+            <span id="scanBtnText">What's Overhead?</span>
+          </button>
+          <button id="liveToggleBtn" class="live-btn" aria-pressed="false" title="Auto-refresh every 10 seconds">
+            <span class="live-dot"></span>
+            <span>Live</span>
+          </button>
+        </div>
+
+        <div class="radius-bar">
+          <span class="radius-label">Radius</span>
+          <div class="radius-pills" id="radiusPills">
+            <button data-km="5" class="radius-pill">5 km</button>
+            <button data-km="15" class="radius-pill">15 km</button>
+            <button data-km="30" class="radius-pill active">30 km</button>
+            <button data-km="50" class="radius-pill">50 km</button>
+            <button data-km="100" class="radius-pill">100 km</button>
+          </div>
+        </div>
+
+        <div class="status-strip">
+          <span id="statusText">Tap "What's Overhead?" to scan the sky.</span>
+          <span id="lastUpdated" class="muted"></span>
+        </div>
+      </section>
+
+      <!-- Main Grid: Mini-Radar / Dark Map + Hero Flight Card -->
+      <section class="dashboard-grid">
+        <div class="card radar-card">
+          <div class="card-header">
+            <div class="view-toggle" role="tablist" aria-label="Radar or Map view">
+              <button id="radarViewBtn" class="view-tab active" role="tab" aria-selected="true">Radar</button>
+              <button id="mapViewBtn" class="view-tab" role="tab" aria-selected="false">Map</button>
+            </div>
+            <span id="planeCountBadge" class="badge">0 planes</span>
+          </div>
+          <div class="radar-wrap" id="radarWrap">
+            <canvas id="radarCanvas" width="360" height="360"></canvas>
+          </div>
+          <div class="map-wrap hidden" id="mapWrap">
+            <div id="liveMap"></div>
+          </div>
+          <p class="radar-hint" id="viewHint">Tap any aircraft on the radar to inspect its route.</p>
+        </div>
+
+        <div class="card hero-card" id="heroCard">
+          <div class="empty-state" id="emptyState">
+            <div class="empty-icon">🛰️</div>
+            <h3>Ready to Scan</h3>
+            <p>Set your Home location or tap <strong>What's Overhead?</strong> to see the closest plane flying above you right now.</p>
+          </div>
+
+          <div class="flight-detail hidden" id="flightDetail">
+            <div class="flight-top">
+              <div>
+                <div class="eyebrow" id="closestBadge">CLOSEST OVERHEAD</div>
+                <div class="callsign-row">
+                  <h2 id="flightCallsign">—</h2>
+                  <span class="iata-chip hidden" id="flightIata"></span>
+                  <span class="aircraft-chip" id="flightReg"></span>
+                </div>
+                <div class="airline-name" id="flightAirline">—</div>
+              </div>
+              <div class="flight-top-right">
+                <img id="flightPhoto" class="flight-photo hidden" alt="Aircraft photo" />
+                <a id="fr24Link" class="fr24-btn" href="#" target="_blank" rel="noopener noreferrer">
+                  FR24 ↗
+                </a>
+              </div>
+            </div>
+
+            <div class="route-box" id="routeBox">
+              <div class="route-endpoints">
+                <div class="airport">
+                  <div class="airport-code" id="originCode">---</div>
+                  <div class="airport-city" id="originCity">Origin</div>
+                </div>
+                <div class="route-line">
+                  <span class="line"></span>
+                  <span class="plane-glyph">✈</span>
+                  <span class="line"></span>
+                </div>
+                <div class="airport right">
+                  <div class="airport-code" id="destCode">---</div>
+                  <div class="airport-city" id="destCity">Destination</div>
+                </div>
+              </div>
+              <div class="route-progress hidden" id="routeProgress">
+                <div class="progress-track">
+                  <div class="progress-fill" id="progressFill"></div>
+                  <span class="progress-plane" id="progressPlane">✈</span>
+                </div>
+                <div class="progress-meta">
+                  <span id="progressPct">—</span>
+                  <span id="progressRem">—</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="sky-guide" id="skyGuide">
+              🧭 Look <strong id="guideDir">—</strong> · <span id="guideElev">—</span>
+            </div>
+
+            <div class="telemetry-grid">
+              <div class="metric">
+                <span class="metric-label">Altitude</span>
+                <strong id="metricAlt">—</strong>
+                <span class="metric-sub" id="metricVRate">—</span>
+              </div>
+              <div class="metric">
+                <span class="metric-label">Ground Speed</span>
+                <strong id="metricSpeed">—</strong>
+                <span class="metric-sub" id="metricSpeedAlt">—</span>
+              </div>
+              <div class="metric">
+                <span class="metric-label">Distance</span>
+                <strong id="metricDist">—</strong>
+                <span class="metric-sub" id="metricBearing">—</span>
+              </div>
+              <div class="metric">
+                <span class="metric-label">Aircraft</span>
+                <strong id="metricModel">—</strong>
+                <span class="metric-sub" id="metricHeading">—</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Nearby Aircraft List -->
+      <section class="card list-card">
+        <div class="card-header">
+          <h2>All Nearby Flights</h2>
+          <span class="muted" id="sourceLabel"></span>
+        </div>
+        <div id="planeList" class="plane-list">
+          <div class="list-placeholder">No flights loaded yet.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Location Setup Modal -->
+  <div id="locationModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalTitle">Your Sky Location</h3>
+        <button id="closeModalBtn" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-section">
+        <button id="useGpsBtn" class="primary-action-btn">
+          📍 Use My Current GPS Location
+        </button>
+        <button id="useSavedHomeBtn" class="secondary-action-btn hidden">
+          🏠 Switch to Saved Home (<span id="savedHomePreview"></span>)
+        </button>
+      </div>
+
+      <div class="divider"><span>or search your city / neighborhood</span></div>
+
+      <form id="searchPlaceForm" class="search-row">
+        <input
+          id="placeInput"
+          type="text"
+          placeholder="e.g. Bengaluru, London, Brooklyn..."
+          autocomplete="off"
+        />
+        <button type="submit" class="search-btn">Search</button>
+      </form>
+      <div id="searchResults" class="search-results"></div>
+
+      <div class="divider"><span>or enter coordinates</span></div>
+
+      <div class="coord-row">
+        <input id="latInput" type="number" step="any" placeholder="Latitude (e.g. 28.6139)" />
+        <input id="lonInput" type="number" step="any" placeholder="Longitude (e.g. 77.2090)" />
+      </div>
+
+      <div class="modal-footer">
+        <button id="saveHomeBtn" class="save-home-btn">🏠 Save as Default Home & Scan</button>
+      </div>
+      <p id="modalError" class="modal-error hidden"></p>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/app.js?v=3"></script>
+</body>
+</html>

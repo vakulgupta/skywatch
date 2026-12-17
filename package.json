@@ -1,0 +1,12 @@
+{
+  "name": "skywatch",
+  "version": "1.0.0",
+  "description": "One-tap overhead flight tracker PWA with live mini-radar, GPS/Home location, and adjustable radius.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
